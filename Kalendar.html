@@ -1,0 +1,229 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Интерактивный календарь смен</title>
+<style>
+:root{--panel-w:340px;}
+html,body{height:100%;margin:0;}
+body{
+  font-family: Inter, Arial, sans-serif;
+  display:flex;
+  background: url('https://kronaero.com/peeglymu/2023/07/kronaero_brasov_043.jpg') no-repeat center center fixed;
+  background-size: cover;
+  color:#111;
+  margin:0;
+  height:100%;
+}
+
+/* layout */
+#app { display:flex; width:100%; gap:12px; align-items:stretch; }
+#calendarWrapper { flex:1 1 auto; padding:22px; box-sizing:border-box; min-width:0; }
+#controls {
+  width:var(--panel-w); min-width:260px; padding:18px;
+  background: rgba(0,0,0,0.65); color:white; display:flex; flex-direction:column; gap:10px; border-left:1px solid rgba(255,255,255,0.1); border-radius:10px;
+}
+
+/* clock/date/weather */
+#clock, #weather { background: rgba(0,0,0,0.45); padding:8px 12px; border-radius:8px; font-weight:600; text-align:center; }
+#weather { margin-top:6px; font-size:14px; }
+
+/* calendar table */
+table.calendar { width:100%; border-collapse:collapse; background: rgba(255,255,255,0.02); }
+table.calendar th { color:white; font-weight:700; padding:6px; text-align:center; font-size:14px; text-shadow:0 1px 2px rgba(0,0,0,0.7); }
+table.calendar td {
+  width:60px; height:64px; border:1px solid rgba(0,0,0,0.35);
+  vertical-align:top; text-align:center; position:relative; padding-top:8px;
+  font-weight:700; backdrop-filter: blur(0.0);
+}
+td.day-bg { background: rgba(74,168,255,0.85); color:#000; }
+td.night-bg { background: rgba(6,10,25,0.72); color:#fff; }
+td.off-bg { background: rgba(255,255,255,0.85); color:#000; }
+.day-number{ position:relative; z-index:3; display:block; font-size:16px; margin-top:4px; }
+
+/* triangle marker */
+.triangle { width:0;height:0; border-left:14px solid transparent; border-right:14px solid transparent; border-bottom:20px solid #2ecc71; position:absolute; bottom:6px; left:50%; transform:translateX(-50%); z-index:2; opacity:0.98; }
+
+/* icons */
+.icon { position:absolute; top:6px; right:6px; width:24px; height:24px; z-index:4; display:flex; align-items:center; justify-content:center; }
+.sun-rays line { stroke:gold; stroke-width:1.6; transform-origin:12px 12px; animation:spin 8s linear infinite; }
+@keyframes spin{ from{transform:rotate(0deg);} to{transform:rotate(360deg);} }
+.moon { filter: drop-shadow(0 0 2px rgba(255,240,150,0.5)); }
+.star { position:absolute; width:2.5px; height:2.5px; border-radius:50%; background:#fff; opacity:0.9; z-index:3; animation: twinkle var(--dur,1.6s) infinite alternate; }
+@keyframes twinkle{0%{opacity:0.2}50%{opacity:1}100%{opacity:0.2}}
+
+/* audio controls */
+#audioControls { margin-top:8px; display:flex; gap:8px; align-items:center; }
+#playPauseBtn{ padding:8px 12px;border-radius:8px;border:0;background:#2ecc71;color:white;font-weight:700; cursor:pointer;}
+#playPauseBtn:hover{background:#27ae60;}
+#volumeControl{ width:120px; }
+
+input, select, button{font-family:inherit;}
+button.primary { margin-top:6px; padding:10px; background:#2ecc71; color:white; border:0; border-radius:6px; cursor:pointer; font-weight:600; }
+button.primary:hover{background:#27ae60;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div style="flex:1; display:flex; flex-direction:column;">
+    <div id="topbar">
+      <div id="clock">—</div>
+      <div id="weather">Загрузка погоды...</div>
+    </div>
+    <div id="calendarWrapper">
+      <div id="calendarContainer"></div>
+    </div>
+  </div>
+
+  <div id="controls" aria-label="панель">
+    <h3>Параметры смен</h3>
+    <label>Первая смена: <input id="firstShift" type="date" value=""></label>
+    <label>Начало смены:
+      <select id="startShift">
+        <option value="day">День</option>
+        <option value="night">Ночь</option>
+      </select>
+    </label>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <label style="flex:1">Год: <input id="year" type="number" min="2000" max="2100" value=""></label>
+      <label style="width:80px">Месяц: <input id="month" type="number" min="1" max="12" value=""></label>
+    </div>
+    <button class="primary" id="refreshBtn">Обновить</button>
+
+    <div id="audioControls">
+      <button id="playPauseBtn">⏸</button>
+      <input id="volumeControl" type="range" min="0" max="1" step="0.01" value="0.5" />
+      <audio id="backgroundAudio" autoplay loop>
+        <source src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3" type="audio/mpeg">
+      </audio>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // utils
+  const today=new Date();
+  const firstShiftInput=document.getElementById('firstShift');
+  const yearInput=document.getElementById('year');
+  const monthInput=document.getElementById('month');
+  const startShiftSel=document.getElementById('startShift');
+  if(!firstShiftInput.value) firstShiftInput.value=today.toISOString().split('T')[0];
+  if(!yearInput.value) yearInput.value=today.getFullYear();
+  if(!monthInput.value) monthInput.value=today.getMonth()+1;
+
+  // clock + date
+  function updateClock(){
+    const now=new Date();
+    const options={weekday:"long", year:"numeric", month:"long", day:"numeric"};
+    const dateStr=now.toLocaleDateString("ru-RU", options);
+    const timeStr=now.toLocaleTimeString("ru-RU");
+    document.getElementById("clock").textContent=dateStr + " | " + timeStr;
+  }
+  updateClock(); setInterval(updateClock,1000);
+
+  // weather
+  async function updateWeather(){
+    const weatherDiv=document.getElementById("weather");
+    try{
+      const resp=await fetch("https://api.open-meteo.com/v1/forecast?latitude=47.0&longitude=28.8&current_weather=true");
+      const data=await resp.json();
+      if(data.current_weather){
+        const temp=data.current_weather.temperature.toFixed(1);
+        const wind=data.current_weather.windspeed.toFixed(1);
+        weatherDiv.textContent=`🌡 ${temp}°C | 💨 ${wind} км/ч`;
+      } else { weatherDiv.textContent="Погода недоступна"; }
+    }catch(e){ weatherDiv.textContent="Ошибка погоды"; }
+  }
+  updateWeather(); setInterval(updateWeather, 10*60*1000);
+
+  function drawCalendar(){
+    const y=parseInt(yearInput.value,10);
+    const m=parseInt(monthInput.value,10);
+    const firstShiftRaw=new Date(firstShiftInput.value);
+    const firstShift=new Date(firstShiftRaw.getFullYear(),firstShiftRaw.getMonth(),firstShiftRaw.getDate());
+    const startShift=startShiftSel.value;
+    const startIndex=startShift==='day'?0:1;
+    const shifts=['day','night','off','off'];
+    const firstDayWeek=new Date(y,m-1,1).getDay();
+    const daysInMonth=new Date(y,m,0).getDate();
+    let html='<table class="calendar"><thead><tr>';
+    ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(d=>html+='<th>'+d+'</th>');
+    html+='</tr></thead><tbody><tr>';
+    let offset=firstDayWeek===0?6:firstDayWeek-1;
+    for(let i=0;i<offset;i++) html+='<td></td>';
+
+    for(let day=1; day<=daysInMonth; day++){
+      const current=new Date(y,m-1,day);
+      const daysPassed=Math.floor((current-firstShift)/(1000*60*60*24));
+      let currentShift=daysPassed<0?'off':shifts[( (daysPassed%shifts.length)+shifts.length+startIndex)%shifts.length];
+      const bgClass=currentShift==='day'?'day-bg':currentShift==='night'?'night-bg':'off-bg';
+      html+=`<td class="${bgClass}" data-day="${day}" data-shift="${currentShift}">`;
+      html+=`<span class="day-number">${day}</span>`;
+      if(currentShift==='day'){
+        html+=`<div class="icon"><svg width="24" height="24" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="5" fill="#FFD24D"/>
+          <g class="sun-rays">
+            <line x1="12" y1="1" x2="12" y2="5"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="1" y1="12" x2="5" y2="12"/>
+            <line x1="19" y1="12" x2="23" y2="12"/>
+            <line x1="4" y1="4" x2="7" y2="7"/>
+            <line x1="17" y1="17" x2="20" y2="20"/>
+            <line x1="4" y1="20" x2="7" y2="17"/>
+            <line x1="17" y1="7" x2="20" y2="4"/>
+          </g></svg></div>`;
+      } else if(currentShift==='night'){
+        const maskId='moonMask_'+y+'_'+m+'_'+day;
+        html+=`<div class="icon"><svg width="24" height="24" viewBox="0 0 24 24">
+          <defs><mask id="${maskId}"><rect width="24" height="24" fill="white"/><circle cx="16" cy="12" r="6" fill="black"/></mask></defs>
+          <circle cx="12" cy="12" r="6" fill="#F6E29A" mask="url(#${maskId})" class="moon"/>
+        </svg></div>`;
+      }
+      html+=`</td>`;
+      if(((day+offset)%7)===0 && day!==daysInMonth) html+='</tr><tr>';
+    }
+    html+='</tr></tbody></table>';
+    document.getElementById('calendarContainer').innerHTML=html;
+
+    // stars
+    document.querySelectorAll('td.night-bg').forEach(cell=>{
+      const starsCount=4+Math.floor(Math.random()*3);
+      for(let s=0;s<starsCount;s++){
+        const star=document.createElement('div');
+        star.className='star';
+        const areaLeft=Math.random()>0.5;
+        const top=6+Math.random()*22;
+        const left=areaLeft?(6+Math.random()*18):(cell.clientWidth-6-Math.random()*18);
+        star.style.top=top+'px'; star.style.left=left+'px';
+        star.style.setProperty('--dur', (0.8+Math.random()*1.8)+'s');
+        cell.appendChild(star);
+      }
+    });
+  }
+
+  [firstShiftInput,startShiftSel,yearInput,monthInput].forEach(inp=>{
+    inp.addEventListener('change',()=>{
+      const fs=new Date(firstShiftInput.value);
+      if(!isNaN(fs)){ yearInput.value=fs.getFullYear(); monthInput.value=fs.getMonth()+1; }
+      drawCalendar();
+    });
+  });
+
+  document.getElementById('refreshBtn').addEventListener('click', drawCalendar);
+
+  const audio=document.getElementById('backgroundAudio');
+  const playPauseBtn=document.getElementById('playPauseBtn');
+  const vol=document.getElementById('volumeControl');
+  audio.volume=parseFloat(vol.value||0.5);
+  playPauseBtn.addEventListener('click', ()=>{ if(audio.paused){audio.play(); playPauseBtn.textContent='⏸';}else{audio.pause();playPauseBtn.textContent='▶️';} });
+  vol.addEventListener('input', ()=>{audio.volume=parseFloat(vol.value);});
+
+  const initialFS=new Date(firstShiftInput.value);
+  if(!isNaN(initialFS)){ yearInput.value=initialFS.getFullYear(); monthInput.value=initialFS.getMonth()+1; }
+  drawCalendar();
+  audio.play().catch(()=>{});
+})();
+</script>
+</body>
+</html>
